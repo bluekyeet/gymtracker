@@ -39,11 +39,17 @@ class SplitRepository(private val db: AppDatabase) {
         }
     }
 
+    /**
+     * Makes [id] the only active split. Every split whose flag flips is queued, including the one
+     * being switched off, or other devices would keep it active next to the new one.
+     */
     suspend fun setActive(id: UUID) {
         db.withTransaction {
+            val before = db.splitDao().getAll().first()
             db.splitDao().setActive(id)
-            val updated = db.splitDao().getById(id)?.toDomain()
-            if (updated != null) {
+            for (old in before) {
+                if (old.isActive == (old.id == id)) continue
+                val updated = db.splitDao().getById(old.id)?.toDomain() ?: continue
                 db.outboxDao().put(
                     OutboxEntity(
                         opId = UUID.randomUUID(),

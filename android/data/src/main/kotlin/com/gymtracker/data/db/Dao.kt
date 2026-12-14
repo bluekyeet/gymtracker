@@ -33,7 +33,7 @@ interface SplitDao {
     @Query("SELECT * FROM splits WHERE deletedAt IS NULL ORDER BY name")
     fun getAll(): Flow<List<SplitEntity>>
 
-    @Query("SELECT * FROM splits WHERE isActive = 1 AND deletedAt IS NULL LIMIT 1")
+    @Query("SELECT * FROM splits WHERE isActive = 1 AND deletedAt IS NULL ORDER BY updatedAt DESC, id LIMIT 1")
     suspend fun getActive(): SplitEntity?
 
     @Query("SELECT * FROM splits WHERE id = :id")

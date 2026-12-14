@@ -235,6 +235,7 @@ class SyncService {
                 if (r.first == "applied") {
                     seq++
                     writeChange(userId, seq, op.entity, UUID.fromString(op.entityId), r.second!!, false, now)
+                    if (op.entity == "split") seq = deactivateOtherSplits(userId, UUID.fromString(op.entityId), seq, now)
                     storeOp(UUID.fromString(op.opId), userId, "applied:${r.second}")
                     result = OpResult(op.opId, "applied", r.second)
                     seqChanged = true
@@ -579,6 +580,33 @@ class SyncService {
             }
             else -> Triple("rejected", null, "unsupported_entity")
         }
+    }
+
+    /**
+     * A user has at most one active split. When [activeId] is now active, every other active split of
+     * the user is switched off and gets its own change, so devices that only hear about the new split
+     * (older clients push just that one) still drop the old one. Returns the advanced seq.
+     */
+    private fun deactivateOtherSplits(userId: UUID, activeId: UUID, currentSeq: Long, now: OffsetDateTime): Long {
+        var seq = currentSeq
+        val active = Splits.selectAll().where { Splits.id eq activeId }.singleOrNull()
+        if (active == null || !active[Splits.isActive]) return seq
+        val others = Splits.selectAll().where {
+            (Splits.userId eq userId) and (Splits.id neq activeId) and
+                (Splits.isActive eq true) and Splits.deletedAt.isNull()
+        }.toList()
+        for (row in others) {
+            val otherId = row[Splits.id]
+            val newRev = row[Splits.revision] + 1
+            Splits.update({ Splits.id eq otherId }) {
+                it[isActive] = false
+                it[revision] = newRev
+                it[updatedAt] = now
+            }
+            seq++
+            writeChange(userId, seq, "split", otherId, newRev, false, now)
+        }
+        return seq
     }
 
     private fun writeChange(userId: UUID, seq: Long, entity: String, entityId: UUID, revision: Long, deleted: Boolean, now: OffsetDateTime) {

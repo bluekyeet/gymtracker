@@ -62,6 +62,35 @@ class RepositoryTests {
         return s.id
     }
 
+    // --- one active split, and other devices hear about both sides of a switch --------------------
+
+    @Test
+    fun switchingTheActiveSplitQueuesTheOldOneAsInactiveToo() = runBlocking {
+        val a = Split(UUID.randomUUID(), owner, "PPL", isActive = true)
+        val b = Split(UUID.randomUUID(), owner, "Upper/Lower")
+        val c = Split(UUID.randomUUID(), owner, "Full body")
+        splits.save(a); splits.save(b); splits.save(c)
+        db.outboxDao().deleteMany(db.outboxDao().getAll().map { it.opId })
+
+        splits.setActive(b.id)
+
+        assertEquals(b.id, splits.getActive()?.id)
+        assertEquals(listOf(b.id), splits.observeAll().first().filter { it.isActive }.map { it.id })
+        val queued = db.outboxDao().getAll().associateBy { it.entityId }
+        assertEquals("unchanged split c must not be queued", setOf(a.id, b.id), queued.keys)
+        assertFalse(kotlinx.serialization.json.Json.decodeFromString<Split>(queued.getValue(a.id).dataJson!!).isActive)
+        assertTrue(kotlinx.serialization.json.Json.decodeFromString<Split>(queued.getValue(b.id).dataJson!!).isActive)
+    }
+
+    @Test
+    fun reactivatingTheActiveSplitQueuesNothing() = runBlocking {
+        val a = Split(UUID.randomUUID(), owner, "PPL", isActive = true)
+        splits.save(a)
+        db.outboxDao().deleteMany(db.outboxDao().getAll().map { it.opId })
+        splits.setActive(a.id)
+        assertTrue(db.outboxDao().getAll().isEmpty())
+    }
+
     // --- local write first: row and outbox entry commit together ------------------------------------
 
     @Test

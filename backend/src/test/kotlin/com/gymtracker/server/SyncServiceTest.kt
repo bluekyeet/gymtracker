@@ -1,9 +1,13 @@
 package com.gymtracker.server
 
 import com.gymtracker.server.database.Sets
+import com.gymtracker.server.database.Splits
 import com.gymtracker.server.sync.SyncService
 import com.gymtracker.shared.sync.SyncOperation
 import com.gymtracker.shared.sync.SyncPushRequest
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -112,6 +116,43 @@ class SyncServiceTest {
         val r = push(user, splitOp(id, user, name = "Revived")).single()
         assertEquals("rejected", r.status)
         assertEquals("deleted", r.reason)
+    }
+
+    // --- one active split per user -------------------------------------------------------------
+
+    private fun activeSplits(user: UUID): List<UUID> = transaction {
+        Splits.selectAll().where { (Splits.userId eq user) and (Splits.isActive eq true) }.map { it[Splits.id] }
+    }
+
+    @Test
+    fun activatingASplitDeactivatesTheOtherOneAndTellsOtherDevices() {
+        val user = TestDb.newUser()
+        val a = UUID.randomUUID()
+        val b = UUID.randomUUID()
+        push(user, splitOp(a, user, isActive = true), splitOp(b, user))
+        val cursor = sync.pull(user, "0", 100).nextCursor
+
+        // An older client only pushes the newly active split.
+        assertEquals("applied", push(user, splitOp(b, user, isActive = true)).single().status)
+
+        assertEquals(listOf(b), activeSplits(user))
+        val changed = sync.pull(user, cursor, 100).changes
+        assertEquals(setOf(a.toString(), b.toString()), changed.map { it.entityId }.toSet())
+        val pulledA = changed.single { it.entityId == a.toString() }
+        // Defaults are not encoded, so an inactive split simply has no isActive=true.
+        assertNotEquals(true, pulledA.data!!.jsonObject["isActive"]?.jsonPrimitive?.boolean)
+    }
+
+    @Test
+    fun activeSplitsOfOtherUsersAreUntouched() {
+        val a = TestDb.newUser()
+        val b = TestDb.newUser()
+        val splitA = UUID.randomUUID()
+        val splitB = UUID.randomUUID()
+        push(a, splitOp(splitA, a, isActive = true))
+        push(b, splitOp(splitB, b, isActive = true))
+        assertEquals(listOf(splitA), activeSplits(a))
+        assertEquals(listOf(splitB), activeSplits(b))
     }
 
     // --- #2: two devices adding the same set number -----------------------------------------------

@@ -62,8 +62,8 @@ private val json = Json { encodeDefaults = true }
 fun op(entity: String, id: UUID, data: JsonElement?, type: String = "upsert", opId: UUID = UUID.randomUUID()) =
     SyncOperation(opId.toString(), entity, id.toString(), type, 0, data)
 
-fun splitOp(id: UUID, owner: UUID, name: String = "Push/Pull", opId: UUID = UUID.randomUUID()) =
-    op("split", id, json.encodeToJsonElement(Split(id, owner, name)), opId = opId)
+fun splitOp(id: UUID, owner: UUID, name: String = "Push/Pull", opId: UUID = UUID.randomUUID(), isActive: Boolean = false) =
+    op("split", id, json.encodeToJsonElement(Split(id, owner, name, isActive = isActive)), opId = opId)
 
 fun dayOp(id: UUID, splitId: UUID, name: String = "Push") =
     op("split_day", id, json.encodeToJsonElement(SplitDay(id, splitId, name)))
