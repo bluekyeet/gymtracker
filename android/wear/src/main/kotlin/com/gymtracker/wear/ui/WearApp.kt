@@ -60,6 +60,7 @@ import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.time.Instant
@@ -820,35 +821,34 @@ fun HomeScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    var activeSplit by remember { mutableStateOf<Split?>(null) }
-    var activeSplitDays by remember { mutableStateOf<List<SplitDay>>(emptyList()) }
-    var allExercises by remember { mutableStateOf<List<Exercise>>(emptyList()) }
-    var todayDayExercises by remember { mutableStateOf<List<Exercise>>(emptyList()) }
+    // Everything below follows the database, so a sync that switches the active split or edits its
+    // days shows up here straight away instead of only after leaving and re-entering the screen.
+    val splits by remember { splitRepo.observeAll() }.collectAsState(initial = emptyList())
+    val activeSplit = splits.filter { it.isActive }.maxByOrNull { it.updatedAt } ?: splits.firstOrNull()
+    val activeSplitDays by remember(activeSplit?.id) {
+        activeSplit?.let { splitRepo.observeDays(it.id) } ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val allExercises by remember { exerciseRepo.observeAll() }.collectAsState(initial = emptyList())
 
-    val todayDate = remember {
-        val now = LocalDate.now()
-        val formatter = DateTimeFormatter.ofPattern("EEE, MMM d")
-        now.format(formatter).uppercase()
-    }
-
-    val todayWeekday = remember { LocalDate.now().dayOfWeek.value } // 1 = Mon ... 7 = Sun
-
+    // The watch stays on this screen across midnight, so the date is re-read rather than remembered once.
+    var today by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(Unit) {
-        val split = splitRepo.getActive() ?: splitRepo.observeAll().first().firstOrNull()
-        activeSplit = split
-        if (split != null) {
-            val days = splitRepo.observeDays(split.id).first()
-            activeSplitDays = days
-            val todayDay = days.firstOrNull { it.weekdays.contains(todayWeekday) } ?: days.firstOrNull()
-            if (todayDay != null) {
-                val des = splitRepo.observeDayExercises(todayDay.id).first()
-                todayDayExercises = des.mapNotNull { it.exerciseId?.let { id -> exerciseRepo.getById(id) } }
-            }
+        while (true) {
+            delay(30_000)
+            today = LocalDate.now()
         }
-        allExercises = exerciseRepo.observeAll().first()
     }
+    val todayDate = today.format(DateTimeFormatter.ofPattern("EEE, MMM d")).uppercase()
+    val todayWeekday = today.dayOfWeek.value // 1 = Mon ... 7 = Sun
 
     val todayScheduledDay = activeSplitDays.firstOrNull { it.weekdays.contains(todayWeekday) } ?: activeSplitDays.firstOrNull()
+    val todayDayExerciseRows by remember(todayScheduledDay?.id) {
+        todayScheduledDay?.let { splitRepo.observeDayExercises(it.id) } ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val todayDayExercises = remember(todayDayExerciseRows, allExercises) {
+        val byId = allExercises.associateBy { it.id }
+        todayDayExerciseRows.mapNotNull { de -> de.exerciseId?.let { byId[it] } }
+    }
 
     // autoCentering = null and small top padding pulls the date and POWERTRACK right under TimeText
     ScalingLazyColumn(
